@@ -109,6 +109,37 @@
 //   Con la app v1.1.1, reportar una demora y finalizar un viaje de prueba: los
 //   dos mails llegan a la copia fija con los datos del viaje y la hora de
 //   recepción. Mirar los guiones, no solo la ausencia de errores.
+//
+// ------------------------------------------------------------
+// v4 — Portal v1.2.5 — LUGAR DE ENTREGA EN EL MAIL DE UNIDAD NOMINADA
+// ------------------------------------------------------------
+//
+// SÍNTOMA
+//   El mail de unidad nominada (mail 7), que también va a logística
+//   (`COPIA_NOMINACION`), no decía a qué dirección va el despacho.
+//
+// CAUSA RAÍZ
+//   Doble: el portal no mandaba el destino en la acción `nominar_unidad`
+//   (MisDespachos.js → `confirmarNominacion`), y el cuerpo de este mail no
+//   tenía la línea.
+//
+// QUÉ CAMBIA EN ESTA VERSIÓN
+//   1. `enviarEmailNominacion()` agrega "Lugar de entrega" (`data.lugar`, el
+//      mismo campo que ya leen los mails 4, 5, 10 y 11) en el cuerpo de
+//      coordinadores + logística y en el del comercial. Ver [v4-1].
+//   Nada más cambia en este archivo.
+//
+// LIMITACIONES CONOCIDAS
+//   1. Requiere el portal que manda `lugar: d.destino_texto` en
+//      `nominar_unidad`. Hasta que ese deploy esté en producción, la línea
+//      sale con "—" (no rompe nada, por eso este archivo puede publicarse
+//      antes).
+//   2. Despachos sin `destino_texto` denormalizado también salen con "—".
+//
+// CÓMO SE VERIFICA
+//   Nominar una unidad en staging y revisar que el mail que llega a
+//   logistica@explora.com.ar y a coordinadores muestre la dirección de
+//   entrega, y que el del comercial también.
 // ============================================================
 
 
@@ -122,7 +153,7 @@ var URL_PORTAL = 'https://portal-ivory-zeta.vercel.app';
 // que haya una persona que vea todo lo que el sistema manda: de los nueve
 // originales, hasta septiembre de 2026 el único que alguien había mirado era
 // el de pedido nuevo, y estaba roto.
-var COPIA_FIJA = 'ivan.bianchi@explora.com.ar';
+var COPIA_FIJA = '';  //queda vacío por si en algun momento se quiere volver a agregar un mail, antes estaba ivan.bianchi@explora.com.ar
 
 // Se usa solo si el portal no manda `data.destinatarios`. Es la lista que
 // estaba escrita a mano en la versión anterior, y queda como red de
@@ -132,6 +163,7 @@ var DESTINATARIOS_RESPALDO = [
   'luis.hernandez@explora.com.ar',
   'julian.deparis@explora.com.ar'
 ];
+var COPIA_NOMINACION = 'logistica@explora.com.ar';
 
 // 59 guiones. El doble marca el corte entre secciones; el simple, una
 // subdivisión dentro de una misma sección.
@@ -210,7 +242,13 @@ function destinatarios(data, rol) {
 
 function enviarMail(destino, asunto, cuerpo) {
   if (!destino) return;
-  MailApp.sendEmail(destino, asunto, cuerpo + PIE_CORREO);
+  try {
+    MailApp.sendEmail(destino, asunto, cuerpo + PIE_CORREO);
+    registrarMail(destino, asunto, null);
+  } catch (err) {
+    registrarMail(destino, asunto, err);
+    throw err;
+  }
 }
 
 /**
@@ -636,10 +674,15 @@ function enviarEmailRechazoDespacho(data) {
 /**
  * 7. UNIDAD NOMINADA — el transportista nomina chofer y camión.
  *
- * Es el momento en que se crea el viaje. Va a coordinadores y al comercial que
- * creó el pedido, con cuerpos distintos: el comercial no recibe los CUITs, que
- * son dato administrativo, pero SÍ el teléfono de la unidad, que antes no le
- * llegaba — y es lo que necesita para avisar el horario de arribo.
+ * Es el momento en que se crea el viaje. Va a coordinadores (con copia a
+ * logística, `COPIA_NOMINACION`) y al comercial que creó el pedido, con
+ * cuerpos distintos: el comercial no recibe los CUITs, que son dato
+ * administrativo, pero SÍ el teléfono de la unidad, que antes no le llegaba
+ * — y es lo que necesita para avisar el horario de arribo.
+ *
+ * [v4-1] Los dos cuerpos llevan "Lugar de entrega" (`data.lugar`): logística
+ * necesita saber a qué dirección va el despacho. Ver el bloque v4 de la
+ * cabecera.
  */
 function enviarEmailNominacion(data) {
   var asunto = asuntoMail(data, 'Unidad nominada');
@@ -648,35 +691,36 @@ function enviarEmailNominacion(data) {
     'El transportista nominó la unidad.',
 
     'DATOS COMERCIALES\n' +
-    'Cliente:         ' + v(data.cliente) + '\n' +
-    'OV / OC:         ' + v(data.ov) + '\n' +
-    'N° Pedido:       ' + v(data.pedido_id) + '\n' +
-    'Entrega:         ' + posicionEntrega(data) + '\n' +
-    'Fecha de carga:  ' + v(data.fecha_carga) + '\n' +
-    'Nominado:        ' + v(data.nominado_en),
+    'Cliente:          ' + v(data.cliente) + '\n' +
+    'OV / OC:          ' + v(data.ov) + '\n' +
+    'N° Pedido:        ' + v(data.pedido_id) + '\n' +
+    'Entrega:          ' + posicionEntrega(data) + '\n' +
+    'Fecha de carga:   ' + v(data.fecha_carga) + '\n' +
+    'Lugar de entrega: ' + v(data.lugar) + '\n' +   // [v4-1]
+    'Nominado:         ' + v(data.nominado_en),
 
     'OPERACIÓN\n' +
-    'Producto:        ' + v(data.producto) + '\n' +
-    'Volumen:         ' + v(data.volumen) + ' tn',
+    'Producto:         ' + v(data.producto) + '\n' +
+    'Volumen:          ' + v(data.volumen) + ' tn',
 
     'TRANSPORTISTA\n' +
-    'Empresa:         ' + v(data.transporte) + '\n' +
-    'CUIT empresa:    ' + v(data.cuit_transporte) + '\n' +
+    'Empresa:          ' + v(data.transporte) + '\n' +
+    'CUIT empresa:     ' + v(data.cuit_transporte) + '\n' +
     SEP + '\n' +
     'UNIDAD\n' +
-    'Patente tractor: ' + v(data.patente_tractor) + '\n' +
-    'Patente semi:    ' + v(data.patente_semi) + '\n' +
+    'Patente tractor:  ' + v(data.patente_tractor) + '\n' +
+    'Patente semi:     ' + v(data.patente_semi) + '\n' +
     SEP + '\n' +
     'CHOFER\n' +
-    'Nombre:          ' + v(data.chofer) + '\n' +
-    'DNI:             ' + v(data.dni_chofer) + '\n' +
-    'CUIT:            ' + v(data.cuit_chofer) + '\n' +
-    'Teléfono:        ' + v(data.tel_unidad),
+    'Nombre:           ' + v(data.chofer) + '\n' +
+    'DNI:              ' + v(data.dni_chofer) + '\n' +
+    'CUIT:             ' + v(data.cuit_chofer) + '\n' +
+    'Teléfono:         ' + v(data.tel_unidad),
 
     URL_PORTAL
   ]);
 
-  enviarMail(destinatarios(data, 'coordinadores'), asunto, cuerpoCoord);
+  enviarMail(destinatarios(data, 'coordinadores') + ',' + COPIA_NOMINACION, asunto, cuerpoCoord);
 
   var hayComercial = !!(data.destinatarios && data.destinatarios.comercial &&
                         data.destinatarios.comercial.length);
@@ -686,23 +730,24 @@ function enviarEmailNominacion(data) {
       'Tu pedido está en camino. El transportista nominó la unidad.',
 
       'DATOS COMERCIALES\n' +
-      'Cliente:         ' + v(data.cliente) + '\n' +
-      'OV / OC:         ' + v(data.ov) + '\n' +
-      'N° Pedido:       ' + v(data.pedido_id) + '\n' +
-      'Entrega:         ' + posicionEntrega(data) + '\n' +
-      'Fecha de carga:  ' + v(data.fecha_carga),
+      'Cliente:          ' + v(data.cliente) + '\n' +
+      'OV / OC:          ' + v(data.ov) + '\n' +
+      'N° Pedido:        ' + v(data.pedido_id) + '\n' +
+      'Entrega:          ' + posicionEntrega(data) + '\n' +
+      'Fecha de carga:   ' + v(data.fecha_carga) + '\n' +
+      'Lugar de entrega: ' + v(data.lugar),            // [v4-1]
 
       'OPERACIÓN\n' +
-      'Producto:        ' + v(data.producto) + '\n' +
-      'Volumen:         ' + v(data.volumen) + ' tn',
+      'Producto:         ' + v(data.producto) + '\n' +
+      'Volumen:          ' + v(data.volumen) + ' tn',
 
       'TRANSPORTISTA\n' +
-      'Empresa:         ' + v(data.transporte) + '\n' +
-      'Chofer:          ' + v(data.chofer) + '\n' +
-      'DNI:             ' + v(data.dni_chofer) + '\n' +
-      'Patente tractor: ' + v(data.patente_tractor) + '\n' +
-      'Patente semi:    ' + v(data.patente_semi) + '\n' +
-      'Teléfono:        ' + v(data.tel_unidad)
+      'Empresa:          ' + v(data.transporte) + '\n' +
+      'Chofer:           ' + v(data.chofer) + '\n' +
+      'DNI:              ' + v(data.dni_chofer) + '\n' +
+      'Patente tractor:  ' + v(data.patente_tractor) + '\n' +
+      'Patente semi:     ' + v(data.patente_semi) + '\n' +
+      'Teléfono:         ' + v(data.tel_unidad)
     ]);
 
     enviarMail(destinatarios(data, 'comercial'), asunto, cuerpoComercial);

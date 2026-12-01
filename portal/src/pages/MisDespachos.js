@@ -113,6 +113,28 @@
  *     de todos los transportistas, sin botones de aceptar/rechazar/nominar,
  *     y puede filtrar por transportista. Un transportista sigue viendo
  *     exactamente lo mismo que antes de esta tarea.
+ *
+ * -----------------------------------------------------------------------------
+ * v1.2.5 — LUGAR DE ENTREGA EN EL MAIL DE UNIDAD NOMINADA
+ * -----------------------------------------------------------------------------
+ *   SÍNTOMA
+ *     El mail de unidad nominada no informaba el lugar de entrega.
+ *
+ *   CAUSA RAÍZ
+ *     El payload de `nominar_unidad` no incluía el destino, que ya está
+ *     denormalizado en el despacho como `destino_texto`.
+ *
+ *   ALCANCE
+ *     Solo se agrega el campo `lugar` al payload de `nominar_unidad` en
+ *     `confirmarNominacion` (ver [1] en el código). No cambia Firestore ni la
+ *     lógica de nominación.
+ *
+ *   LIMITACIONES CONOCIDAS
+ *     Los despachos sin `destino_texto` mandan cadena vacía y el mail muestra
+ *     "—".
+ *
+ *   CÓMO SE VERIFICA
+ *     Nominar en staging y confirmar la dirección en el mail.
  * ========================================================================== */
 
 import React, { useState, useEffect, useMemo } from 'react';
@@ -439,6 +461,7 @@ export default function MisDespachos({ usuario, onVolver }) {
         volumen: d.volumen,
         ov: d.ov,
         fecha_carga: d.fecha_carga,
+        lugar: d.destino_texto || '', // [1] v1.2.5: lugar de entrega para el mail
         transporte: d.transporte_nombre,
         chofer: chofer.nombre,
         dni_chofer: chofer.datos_chofer.dni,
