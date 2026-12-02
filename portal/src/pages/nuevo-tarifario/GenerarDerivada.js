@@ -7,7 +7,7 @@
  *   La primera versión de este rediseño convirtió "Generar derivada" en un
  *   MODAL abierto desde un botón del encabezado (`ModalGenerarDerivada.js`).
  *   Feedback de revisión: se perdió lo más importante de esa pantalla -- el
- *   coordinador necesita ir completando origen/destino/producto/km y VER la
+ *   usuario necesita ir completando origen/destino/producto/km y VER la
  *   maestra sugerida, la tarifa resultante y el cálculo mientras ajusta
  *   datos, para recién después decidir si guarda -- un flujo exploratorio
  *   que un modal angosto, pensado para una acción rápida, no acompaña bien.
@@ -19,7 +19,9 @@
  *   resuelta como modal) bajo el mismo criterio.
  *
  * ALCANCE
- *   Vuelve a ser una PESTAÑA (`tab === 'generar'`, admin+coordinador), con el
+ *   Vuelve a ser una PESTAÑA (`tab === 'generar'`; admin, coordinador o
+ *   comercial desde v1.2.7 -- la regla es `puedeGenerarDerivada()` de
+ *   `logica-tarifario.js`, este archivo no chequea roles), con el
  *   mismo contenido exacto que tenía `ModalGenerarDerivada.js` (mismo grid de
  *   dos columnas, mismo panel cálido con maestra sugerida/similares/tarifa
  *   resultante/"Cómo se calcula"), SIN el wrapper `<Modal>`. Al guardar, en
@@ -34,7 +36,8 @@
  *   `calculo-tarifario.js` ni `logica-tarifario.js`.
  *
  * CÓMO SE VERIFICA
- *   `CI=true npm run build` sin warnings. Manual: el coordinador entra a la
+ *   `CI=true npm run build` sin warnings. Manual: el coordinador (o el
+ *   comercial) entra a la
  *   pestaña "Generar derivada", completa los campos, ve el cálculo en vivo
  *   y guarda sin perder el contexto de la pantalla.
  * ========================================================================== */

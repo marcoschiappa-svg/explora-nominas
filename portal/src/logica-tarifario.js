@@ -41,10 +41,11 @@
  *       Las leen admin, coordinador y comercial. Son las únicas que el
  *       Generador usa como vecinas.
  *
- *     REFERENCIA (`tipo: 'referencia'`)  Las que el coordinador arma con el
- *       Generador a partir de una parámetro y guarda para consultarlas. No
- *       modifican nada de las parámetro. Las escribe su creador (o el
- *       admin); las leen admin y coordinador, nunca el comercial.
+ *     REFERENCIA (`tipo: 'referencia'`)  Las "derivadas": se arman con el
+ *       Generador a partir de una parámetro y se guardan para consultarlas.
+ *       No modifican nada de las parámetro. Las escriben admin, coordinador o
+ *       comercial; cada uno edita y desactiva las SUYAS (el admin, todas).
+ *       Las leen todos los internos (v1.2.7 (6)).
  *
  *   La ruta NO lleva cliente: se identifica por origen, destino y producto
  *   (`clave_normalizada = origen|destino|producto`).
@@ -61,7 +62,7 @@
  *     hay una ventana en la que otro podría crear la misma clave. Dos altas
  *     SIMULTÁNEAS de la misma `clave_normalizada` podrían duplicarse. El
  *     riesgo es bajo porque hay un solo escritor por clase (el admin para
- *     las parámetro; cada coordinador para sus referencias) y porque la
+ *     las parámetro; cada usuario que genera derivadas para las suyas) y porque la
  *     ventana es de milisegundos. Hacerlo atómico exigiría un documento
  *     centinela por clave —`rutas_claves/{clave}` creado en la misma
  *     transacción—, que es el patrón correcto pero agrega una colección y
@@ -97,6 +98,50 @@
  *   unicidad sobre una lista dada, mapeo de versiones viejas por
  *   `legacy.idx`). Lo que toca Firestore se verifica a mano en staging, con
  *   la lista de pruebas del CHANGELOG v1.2.0.
+ *
+ * -----------------------------------------------------------------------------
+ * v1.2.7 — EL COMERCIAL TAMBIÉN GENERA, EDITA Y DESACTIVA SUS DERIVADAS
+ * -----------------------------------------------------------------------------
+ *   SÍNTOMA
+ *     El comercial veía las rutas derivadas pero no podía generar ninguna: la
+ *     pestaña "Generar derivada" no aparecía y `crearRutaDerivada()` rechazaba
+ *     con "Solo un administrador o un coordinador puede…". Quien cotiza (el
+ *     comercial) tenía que pedirle a un coordinador que guardara su cálculo.
+ *
+ *   CAUSA RAÍZ
+ *     El chequeo `exigirCoordinadorOAdmin()` y las reglas de Firestore
+ *     (`rutas`, `create`/`update`) se escribieron cuando la derivada era una
+ *     herramienta solo del coordinador. Cuando RF-09 le abrió la LECTURA al
+ *     comercial, la escritura quedó como estaba.
+ *
+ *   ALCANCE
+ *     (1) `exigirCoordinadorOAdmin` se reemplaza por
+ *     `exigirPuedeGenerarDerivada(usuario, accion)`: admin, coordinador o
+ *     comercial. (2) `puedeGenerarDerivada(usuario)` se exporta con el mismo
+ *     criterio para que la pantalla no repita la regla. (3)
+ *     `crearRutaDerivada` usa el chequeo nuevo y nada más cambia: sigue
+ *     estampando `creado_por_uid`, la unicidad y la validación de maestra.
+ *     (4) `puedeEditarDerivada` NO cambia: ya era "su creador, o el admin",
+ *     así que el comercial edita y desactiva las suyas sin tocarla. (5) Las
+ *     reglas (`firestore.rules.produccion`, `generaDerivadas()`) aplican lo
+ *     mismo en el servidor. (6) Se corrige el comentario "DOS CLASES DE
+ *     RUTA", que decía que el comercial nunca leía las derivadas.
+ *     SIGUEN SIENDO SOLO DEL ADMIN: las maestras, Actualizaciones, versiones,
+ *     pendientes e indicadores.
+ *
+ *   LIMITACIONES CONOCIDAS
+ *     · Hay que PUBLICAR `firestore.rules.produccion` (staging y producción).
+ *       Sin las reglas nuevas el comercial ve la pestaña pero el guardado
+ *       rebota con `permission-denied`.
+ *     · Un usuario con rol coordinador Y comercial no cambia nada: la regla es
+ *       un OR.
+ *     · Las derivadas ya creadas por coordinadores siguen siendo de su
+ *       creador: el comercial las lee, no las edita.
+ *
+ *   CÓMO SE VERIFICA
+ *     `CI=true npm test -- logica-tarifario` (puedeGenerarDerivada, comercial
+ *     edita la suya, no crea maestras, crearRutaDerivada no rebota por rol) y
+ *     `npm run test:reglas` contra el emulador (`tarifario.reglas.test.js`).
  *
  * -----------------------------------------------------------------------------
  * v1.2.0 (RF-09b) — LAS RUTAS SON TEXTO, NO VÍNCULOS A MAESTROS DEL PORTAL
@@ -483,6 +528,8 @@ export function rutasDerivadas(rutas) {
  *    Es la misma regla que aplican las reglas de Firestore; acá está para
  *    que la pantalla pueda esconder el botón en vez de dejar que la
  *    escritura rebote con un `permission-denied` que no explica nada.
+ *    (v1.2.7 (4)) No cambia: el comercial que creó la derivada la edita por
+ *    ser su creador, igual que el coordinador.
  */
 export function puedeEditarDerivada(ruta, usuario) {
   if (!ruta || ruta.tipo !== TIPO_REFERENCIA) return false;
@@ -567,9 +614,19 @@ function exigirAdmin(usuario, accion) {
   }
 }
 
-function exigirCoordinadorOAdmin(usuario, accion) {
-  if (!esAdmin(usuario) && !tieneRol(usuario, 'coordinador')) {
-    throw new Error(`Solo un administrador o un coordinador puede ${accion}.`);
+/**
+ * v1.2.7 (1) ¿Puede este usuario generar y guardar rutas derivadas? Admin,
+ *    coordinador o comercial. Es la misma regla que `generaDerivadas()` (más
+ *    admin) en `firestore.rules.produccion`; la pantalla la usa para mostrar
+ *    la pestaña "Generar derivada" sin repetir el criterio.
+ */
+export function puedeGenerarDerivada(usuario) {
+  return esAdmin(usuario) || tieneRol(usuario, 'coordinador') || tieneRol(usuario, 'comercial');
+}
+
+function exigirPuedeGenerarDerivada(usuario, accion) {
+  if (!puedeGenerarDerivada(usuario)) {
+    throw new Error(`Solo un administrador, un coordinador o un comercial puede ${accion}.`);
   }
 }
 
@@ -687,7 +744,7 @@ export async function crearRutaParametro({ datos, usuario, rutas = [], extra = {
 }
 
 /**
- * 12. Alta de una ruta DERIVADA. Coordinador o admin.
+ * 12. Alta de una ruta DERIVADA. Admin, coordinador o comercial (v1.2.7 (3)).
  *
  *     (RF-09, comentario 2) `rutaMaestra` es la maestra ELEGIDA y FIJA de la
  *     que depende — no una vecina que se recalcula sola. Se guardan
@@ -696,7 +753,8 @@ export async function crearRutaParametro({ datos, usuario, rutas = [], extra = {
  *     calcula siempre en el momento con `calcularTarifaDerivada()`.
  */
 export async function crearRutaDerivada({ datos, usuario, rutas = [], rutaMaestra }) {
-  exigirCoordinadorOAdmin(usuario, 'guardar una ruta derivada');
+  // v1.2.7 (3): antes `exigirCoordinadorOAdmin`.
+  exigirPuedeGenerarDerivada(usuario, 'guardar una ruta derivada');
 
   if (!rutaMaestra || rutaMaestra.tipo !== TIPO_PARAMETRO) {
     throw new Error('Elegí de qué ruta maestra depende esta derivada.');

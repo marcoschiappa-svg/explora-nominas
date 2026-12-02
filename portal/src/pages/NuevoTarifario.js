@@ -77,12 +77,33 @@
  *     la lista de pruebas de `NuevoTarifario` en el CHANGELOG v1.2.0.
  *
  * -----------------------------------------------------------------------------
+ * v1.2.7 — EL COMERCIAL GENERA, EDITA Y DESACTIVA SUS DERIVADAS
+ * -----------------------------------------------------------------------------
+ *   SÍNTOMA: el comercial veía "Rutas derivadas" solo en lectura y no tenía
+ *   la pestaña "Generar derivada".
+ *   CAUSA RAÍZ: la pestaña se mostraba con `isAdmin || soyCoordinador`, una
+ *   regla de negocio repetida en la pantalla.
+ *   ALCANCE: (1) la pestaña usa `puedeGenerarDerivada(usuario)` de
+ *   `logica-tarifario.js` (admin, coordinador o comercial); la variable local
+ *   pasa a `mostrarGenerar`. Los props de edición de `ModalDetalleRuta`
+ *   ya dependían de `puedeEditarDerivada` (su creador, o el admin), no del
+ *   rol, así que el comercial edita y desactiva las suyas sin más cambios.
+ *   Siguen SOLO para el admin: "+ Nueva ruta maestra", Actualizaciones y
+ *   desactivar maestras; el comercial consulta el Registro vigente en solo
+ *   lectura.
+ *   LIMITACIONES CONOCIDAS: requiere publicar `firestore.rules.produccion`;
+ *   sin eso la pestaña aparece pero el guardado rebota.
+ *   CÓMO SE VERIFICA: como comercial, generar una derivada y verla en "Rutas
+ *   derivadas"; abrirla y editarla/desactivarla; abrir una ajena (solo
+ *   lectura); en Registro vigente no hay acciones de edición.
+ *
+ * -----------------------------------------------------------------------------
  * v1.2.0 (RF-09) — PANTALLA NUEVA, EN PARALELO AL TARIFARIO LEGACY
  * -----------------------------------------------------------------------------
  *   Reutiliza toda la lógica de `logica-tarifario.js`/`calculo-tarifario.js`:
  *   esta pantalla SOLO LLAMA, ninguna regla de negocio vive acá. Pestañas por
  *   rol: Registro vigente e Historial (todos), Rutas derivadas (todos;
- *   coordinador edita/desactiva las suyas), Generar derivada y Actualizar por
+ *   quien las genera edita/desactiva las suyas), Generar derivada y Actualizar por
  *   indicador según rol (ver más arriba). Solo LEE `portal/catac`.
  *
  * -----------------------------------------------------------------------------
@@ -117,6 +138,7 @@ import { rolesDe } from '../modulos';
 import { getCatacTabla, calcularTarifaDerivada, brechaContraCatac } from '../calculo-tarifario';
 import {
   CATEGORIAS, consultaRutas, rutasParametro, rutasDerivadas, puedeEditarDerivada,
+  puedeGenerarDerivada, // v1.2.7 (1)
   leerTarifasDeRuta, desactivarRuta, editarRutaDerivada, calcularVariacion,
 } from '../logica-tarifario';
 
@@ -507,11 +529,12 @@ export default function NuevoTarifario({ usuario, onVolver }) {
   // "Generar derivada" y "Actualizaciones" ya son pestañas acá -- el
   // encabezado NO repite un botón para cada una (feedback de revisión: no
   // duplicar navegación entre el encabezado y el segmentado).
-  const puedeGenerarDerivada = isAdmin || soyCoordinador;
+  // v1.2.7 (1): la regla vive en `logica-tarifario.js`, no acá.
+  const mostrarGenerar = puedeGenerarDerivada(usuario);
   const pestanas = [
     { id: 'registro', label: 'Registro vigente' },
     { id: 'derivadas', label: 'Rutas derivadas' },
-    ...(puedeGenerarDerivada ? [{ id: 'generar', label: 'Generar derivada' }] : []),
+    ...(mostrarGenerar ? [{ id: 'generar', label: 'Generar derivada' }] : []),
     { id: 'historial', label: 'Historial' },
     ...(isAdmin ? [{ id: 'actualizaciones', label: 'Actualizaciones' }] : []),
   ];
@@ -624,7 +647,7 @@ export default function NuevoTarifario({ usuario, onVolver }) {
           />
         )}
 
-        {tab === 'generar' && puedeGenerarDerivada && (
+        {tab === 'generar' && mostrarGenerar && (
           <GenerarDerivada
             S={S}
             usuario={usuario}

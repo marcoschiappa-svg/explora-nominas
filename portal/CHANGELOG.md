@@ -18,6 +18,42 @@ Las versiones más nuevas van arriba.
 ---
 ## Sin publicar
 
+### v1.2.7 — Tarifario: el comercial genera, edita y desactiva sus rutas derivadas
+
+**Síntoma.** El comercial veía las rutas derivadas pero no podía generar
+ninguna: sin la pestaña "Generar derivada", y el guardado exigía rol
+administrador o coordinador.
+
+**Causa raíz.** El chequeo de rol de `crearRutaDerivada` y las reglas de
+`rutas` se escribieron cuando la derivada era solo del coordinador; al abrir la
+lectura al comercial no se abrió la escritura.
+
+**Qué cambió (cambio de permisos).**
+
+- El rol **comercial** puede generar y guardar rutas derivadas, y editar o
+  desactivar **las suyas**, con las mismas condiciones que el coordinador (el
+  admin sigue pudiendo con todas). Las derivadas de otros las ve en solo
+  lectura.
+- `logica-tarifario.js`: `exigirCoordinadorOAdmin` pasa a
+  `exigirPuedeGenerarDerivada` (admin, coordinador o comercial) y se exporta
+  `puedeGenerarDerivada(usuario)`, que usa la pantalla para mostrar la pestaña.
+- `firestore.rules.produccion`: nueva `generaDerivadas()` (coordinador o
+  comercial); `create` y `update` de `rutas` la usan. `historial`, `tarifas` y
+  `rutas_versiones` no cambian.
+- **Sigue siendo solo del admin:** crear y editar maestras, Actualizaciones,
+  versiones, pendientes e indicadores. El comercial consulta el Registro
+  vigente en solo lectura.
+- Tests: `src/logica-tarifario.test.js` y `reglas-tests/tarifario.reglas.test.js`.
+
+**Requiere publicar `firestore.rules.produccion` en staging y en producción.**
+Sin las reglas publicadas, el comercial ve la pestaña "Generar derivada" pero
+el guardado rebota con `permission-denied`.
+
+**Cómo verificar.** Como comercial: generar una derivada y verla en "Rutas
+derivadas"; abrirla, editarla y desactivarla; abrir una de otro usuario (solo
+lectura); en Registro vigente no aparecen "+ Nueva ruta maestra", la pestaña
+Actualizaciones ni acciones de edición.
+
 ### v1.2.7 — Lecturas compartidas y caché persistente de Firestore
 
 **Síntoma.** `explora-portal` superó la cuota diaria gratuita de Firestore:

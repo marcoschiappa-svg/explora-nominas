@@ -33,9 +33,10 @@
  *       desactivar, reasignar maestra -- reasignar se hace reusando "Editar"
  *       porque `ModalEditarDerivada` original ya permite cambiar
  *       `ruta_maestra_id`, no hay una acción separada) condicionadas a
- *       `puedeEditar` (`puedeEditarDerivada()`); el comercial ve todo en
- *       solo lectura porque el orquestador nunca le pasa `onEditar`/
- *       `onDesactivar`.
+ *       `puedeEditar` (`puedeEditarDerivada()`: su creador, o el admin).
+ *       v1.2.7: eso incluye al comercial para las derivadas que creó él; las
+ *       de otros (y las maestras) las ve en solo lectura, porque `puedeEditar`
+ *       le da `false` y el modal no dibuja las acciones.
  *
  * LIMITACIONES CONOCIDAS
  *   "Reasignar maestra" no es un botón separado: es el mismo flujo de

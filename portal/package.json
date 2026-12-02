@@ -21,7 +21,7 @@
     "build": "react-scripts build",
     "test": "react-scripts test",
     "eject": "react-scripts eject",
-    "test:reglas": "node --test \"reglas-tests/**/*.test.js\""
+    "test:reglas": "node --test --test-concurrency=1 \"reglas-tests/**/*.test.js\""
   },
   "eslintConfig": {
     "extends": [
