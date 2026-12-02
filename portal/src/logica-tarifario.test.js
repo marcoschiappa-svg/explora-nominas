@@ -28,6 +28,8 @@
  * espacios. Ver el bloque de encabezado "RF-09b" de `logica-tarifario.js`.
  * ========================================================================== */
 
+import { getDocs } from 'firebase/firestore';
+import { crear } from './shared/datos';
 import {
   TIPO_PARAMETRO,
   TIPO_REFERENCIA,
@@ -41,9 +43,24 @@ import {
   rutasParametro,
   rutasDerivadas,
   puedeEditarDerivada,
+  puedeGenerarDerivada,
+  crearRutaDerivada,
+  crearRutaParametro,
   mapearVersion,
   armarFotoVersion,
 } from './logica-tarifario';
+
+// v1.2.7: lo único que se mockea es el acceso a Firestore, para poder
+// ejercitar el chequeo de rol de las funciones de alta sin emulador. `getDocs`
+// responde "no hay ninguna ruta con esa clave" y `crear` devuelve un id.
+jest.mock('firebase/firestore', () => ({
+  ...jest.requireActual('firebase/firestore'),
+  getDocs: jest.fn(),
+}));
+jest.mock('./shared/datos', () => ({
+  ...jest.requireActual('./shared/datos'),
+  crear: jest.fn(),
+}));
 
 /* -----------------------------------------------------------------------------
  * Datos de muestra
@@ -470,8 +487,62 @@ describe('puedeEditarDerivada', () => {
     expect(puedeEditarDerivada(RUTA_REFERENCIA, COMERCIAL)).toBe(false);
   });
 
+  // v1.2.7: el comercial edita las que creó él.
+  test('el comercial edita su propia derivada', () => {
+    const suya = { ...RUTA_REFERENCIA, creado_por_uid: COMERCIAL.uid };
+    expect(puedeEditarDerivada(suya, COMERCIAL)).toBe(true);
+  });
+
   test('una ruta maestra nunca se edita por esta vía, ni siquiera el admin', () => {
     expect(puedeEditarDerivada(RUTA_PARAMETRO, ADMIN)).toBe(false);
+  });
+});
+
+/* =============================================================================
+ * v1.2.7 — quién puede generar derivadas y quién crea maestras
+ * ========================================================================== */
+
+describe('puedeGenerarDerivada', () => {
+  test('admin, coordinador y comercial pueden', () => {
+    expect(puedeGenerarDerivada(ADMIN)).toBe(true);
+    expect(puedeGenerarDerivada(COORD)).toBe(true);
+    expect(puedeGenerarDerivada(COMERCIAL)).toBe(true);
+  });
+
+  test('transportista, chofer y sin sesión no pueden', () => {
+    expect(puedeGenerarDerivada(sesion('uid-t', ['transportista']))).toBe(false);
+    expect(puedeGenerarDerivada(sesion('uid-c', ['chofer']))).toBe(false);
+    expect(puedeGenerarDerivada(null)).toBe(false);
+  });
+});
+
+describe('alta de rutas por rol (Firestore mockeado)', () => {
+  beforeEach(() => {
+    getDocs.mockResolvedValue({ docs: [] });
+    crear.mockReset();
+    crear.mockResolvedValue('nueva-id');
+  });
+
+  test('el comercial crea una derivada: no rebota por rol y se estampa su uid', async () => {
+    const id = await crearRutaDerivada({
+      datos: DATOS_OK, usuario: COMERCIAL, rutas: [], rutaMaestra: RUTA_PARAMETRO,
+    });
+    expect(id).toBe('nueva-id');
+    expect(crear).toHaveBeenCalledTimes(1);
+    expect(crear.mock.calls[0][0].datos.creado_por_uid).toBe(COMERCIAL.uid);
+  });
+
+  test('un transportista no crea derivadas y el mensaje nombra los tres roles', async () => {
+    await expect(crearRutaDerivada({
+      datos: DATOS_OK, usuario: sesion('uid-t', ['transportista']), rutas: [], rutaMaestra: RUTA_PARAMETRO,
+    })).rejects.toThrow(/administrador, un coordinador o un comercial/);
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  test('el comercial no crea una maestra: el error es de admin', async () => {
+    await expect(crearRutaParametro({ datos: DATOS_OK, usuario: COMERCIAL, rutas: [] }))
+      .rejects.toThrow(/Solo un administrador puede/);
+    expect(crear).not.toHaveBeenCalled();
   });
 });
 

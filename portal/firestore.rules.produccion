@@ -1140,10 +1140,11 @@ service cloud.firestore {
     //
     //       `tipo: 'parametro'`   dato maestro. Lo escribe SOLO el admin.
     //                             Lo leen admin, coordinador y comercial.
-    //       `tipo: 'referencia'`  lo arma un coordinador con el Generador a
-    //                             partir de una parametro. Lo escribe su
-    //                             creador (o el admin). Lo leen admin y
-    //                             coordinador — el comercial NO.
+    //       `tipo: 'referencia'`  lo arma un coordinador (o, desde v1.2.7, un
+    //                             comercial) con el Generador a partir de
+    //                             una parametro. Lo escribe su creador (o el
+    //                             admin). Lo leen todos los internos desde
+    //                             RF-09 (ver el bloque de mas abajo).
     //
     //     Como la lectura depende de `resource.data.tipo`, la consulta del
     //     comercial TIENE que venir con `where('tipo','==','parametro')`: si
@@ -1243,16 +1244,53 @@ service cloud.firestore {
     //     `CI=true npm test` y `CI=true npm run build`: `NuevoTarifario.js`
     //     sigue creando y editando rutas con los mismos roles que antes.
     // -------------------------------------------------------------------------
+    // v1.2.7 — EL COMERCIAL TAMBIÉN GENERA, EDITA Y DESACTIVA SUS DERIVADAS
+    // -------------------------------------------------------------------------
+    //   SÍNTOMA
+    //     El comercial no podía guardar una ruta derivada: `create` y `update`
+    //     de `rutas` exigían rol coordinador (o admin).
+    //
+    //   CAUSA RAÍZ
+    //     Las reglas de escritura se escribieron cuando la derivada era una
+    //     herramienta solo del coordinador; RF-09 abrió la lectura al
+    //     comercial pero no la escritura.
+    //
+    //   ALCANCE
+    //     (1) `generaDerivadas()` = coordinador o comercial. (2) `create`:
+    //     admin, o `generaDerivadas() && referenciaMia()`. (3) `update`: admin
+    //     (sin cambiar `tipo`), o `generaDerivadas() && editaSuReferencia()`.
+    //     `read`, `delete: false`, `rutas/{id}/tarifas` y `rutas_versiones`
+    //     NO cambian: maestras, tarifas y versiones siguen siendo solo del
+    //     admin. `historial` tampoco cambia: `crear()` de `datos.js` escribe
+    //     ahi con `activo()` y `usuario_uid == request.auth.uid`, y un
+    //     comercial activo cumple las dos.
+    //
+    //   LIMITACIONES CONOCIDAS
+    //     Hay que PUBLICAR estas reglas en staging y en produccion. Sin
+    //     publicarlas el comercial ve la pestaña "Generar derivada" pero el
+    //     guardado rebota con `permission-denied`. Un comercial tampoco
+    //     puede crear `tipo: 'parametro'` ni editar la derivada de otro.
+    //
+    //   COMO SE VERIFICA
+    //     `npm run test:reglas` (`reglas-tests/tarifario.reglas.test.js`)
+    //     contra el emulador de Firestore.
+    // -------------------------------------------------------------------------
 
-    // 2. Lo que un coordinador puede CREAR: solo referencias, y solo a su
-    //    propio nombre. Sin la segunda condicion podria guardar referencias
-    //    firmadas por otro.
+    // v1.2.7 (1) Quienes pueden crear y editar sus propias derivadas, ademas
+    // del admin (que tiene sus propias ramas en `create` y `update`).
+    function generaDerivadas() {
+      return tieneRol('coordinador') || tieneRol('comercial');
+    }
+
+    // 2. Lo que coordinador o comercial pueden CREAR: solo referencias, y solo
+    //    a su propio nombre. Sin la segunda condicion podria guardar
+    //    referencias firmadas por otro.
     function referenciaMia() {
       return request.resource.data.tipo == 'referencia'
              && request.resource.data.creado_por_uid == request.auth.uid;
     }
 
-    // 3. Lo que un coordinador puede EDITAR: una referencia que ya era suya,
+    // 3. Lo que coordinador o comercial pueden EDITAR: una referencia que ya era suya,
     //    sin cambiar de clase, de dueño ni de identidad.
     function editaSuReferencia() {
       return resource.data.tipo == 'referencia'
@@ -1267,15 +1305,17 @@ service cloud.firestore {
       // interna lisa, sin distinguir por `tipo`.
       allow read: if esInterno();
 
+      // v1.2.7 (2): coordinador o comercial, solo derivadas propias.
       allow create: if esAdmin()
-                    || (tieneRol('coordinador') && referenciaMia());
+                    || (generaDerivadas() && referenciaMia());
 
       // El admin puede cualquiera, pero `tipo` no cambia despues del alta:
       // convertir una referencia en parametro se hace creando la parametro y
       // desactivando la referencia (`promoverReferencia()`), no mutando el
       // campo.
+      // v1.2.7 (3): idem, solo su propia derivada.
       allow update: if (esAdmin() && noCambia('tipo'))
-                    || (tieneRol('coordinador') && editaSuReferencia());
+                    || (generaDerivadas() && editaSuReferencia());
 
       allow delete: if false;   // se desactiva con estado, no se borra
 
