@@ -100,6 +100,36 @@
  *   la lista de pruebas del CHANGELOG v1.2.0.
  *
  * -----------------------------------------------------------------------------
+ * v1.2.8 — NO SE GENERAN PENDIENTES NUEVOS MIENTRAS HAYA PENDIENTES SIN RESOLVER
+ * -----------------------------------------------------------------------------
+ *   SÍNTOMA
+ *     Maestras con `pendiente` en Firestore (48 en producción, de una
+ *     restauración) sin forma de aprobarlas ni descartarlas desde la pantalla.
+ *
+ *   CAUSA RAÍZ
+ *     Ver `Actualizaciones.js` v1.2.8 (el paso era estado local y arrancaba en
+ *     1). Lo que queda expuesto acá: `cargarPendientes()` pisa en silencio el
+ *     `pendiente` existente, y `aplicarIndicador()` guarda la foto y calcula
+ *     sobre `tarifa_vigente` aunque haya pendientes sin aprobar.
+ *
+ *   ALCANCE
+ *     (1) `hayPendientes(rutas)`: pura; true si alguna maestra activa tiene
+ *     `pendiente`. (2) `aplicarIndicador()` lo rechaza ANTES de guardar la foto.
+ *     (3) `restaurarVersion()` lo rechaza antes de mapear nada. Decisión de
+ *     diseño: mientras haya pendientes no se genera otra tanda; primero se
+ *     aprueban o se descartan. `cargarPendientes`, `aprobarPendientes` y
+ *     `descartarPendientes` NO cambian.
+ *
+ *   LIMITACIONES CONOCIDAS
+ *     · El chequeo usa las `rutas` que recibe la pantalla (suscripción en
+ *       vivo): no es transaccional, dos admins simultáneos podrían cruzarse.
+ *     · Solo cuentan maestras activas, igual que `rutasParametro`.
+ *
+ *   CÓMO SE VERIFICA
+ *     `CI=true npm test -- logica-tarifario` (hayPendientes y el rechazo sin
+ *     escrituras en aplicarIndicador/restaurarVersion).
+ *
+ * -----------------------------------------------------------------------------
  * v1.2.7 — EL COMERCIAL TAMBIÉN GENERA, EDITA Y DESACTIVA SUS DERIVADAS
  * -----------------------------------------------------------------------------
  *   SÍNTOMA
@@ -516,6 +546,14 @@ export function calcularVariacion(anterior, nueva) {
 /** Las rutas parámetro activas — las únicas que el Generador usa de vecinas. */
 export function rutasParametro(rutas) {
   return (rutas || []).filter(r => r.tipo === TIPO_PARAMETRO && r.estado !== 'inactivo');
+}
+
+/**
+ * (v1.2.8, 1) ¿Hay alguna maestra activa con un cambio pendiente de aprobación?
+ * Solo cuentan las maestras (mismo criterio que `rutasParametro`).
+ */
+export function hayPendientes(rutas) {
+  return rutasParametro(rutas).some(r => r.pendiente !== null && r.pendiente !== undefined);
 }
 
 /** Las rutas derivadas activas. */
@@ -1003,6 +1041,10 @@ export async function descartarPendientes(rutas, usuario) {
  */
 export async function aplicarIndicador({ tipo, factor, alcanceCategoria, just, adjunto }, rutas, usuario) {
   exigirAdmin(usuario, 'aplicar un indicador de actualización de tarifas');
+  // (v1.2.8, 2) Antes de guardar la foto: si hay pendientes no se escribe nada.
+  if (hayPendientes(rutas)) {
+    throw new Error('Hay cambios pendientes de aprobación. Aprobalos o descartalos antes de aplicar un indicador.');
+  }
 
   const f = Number(factor);
   if (!(f > 0)) throw new Error('El indicador no calculó un factor válido.');
@@ -1093,6 +1135,10 @@ export async function leerVersiones() {
  */
 export async function restaurarVersion({ version, rutas, usuario }) {
   exigirAdmin(usuario, 'restaurar una versión de rutas');
+  // (v1.2.8, 3) Mismo bloqueo que `aplicarIndicador`.
+  if (hayPendientes(rutas)) {
+    throw new Error('Hay cambios pendientes de aprobación. Aprobalos o descartalos antes de restaurar una versión.');
+  }
 
   const { cambios, sinMapear, formato } = mapearVersion(version, rutas);
   if (cambios.length === 0) {
