@@ -42,9 +42,36 @@
  * CÓMO SE VERIFICA
  *   `CI=true npm run build` sin warnings. Manual: ver la lista de pruebas de
  *   `NuevoTarifario` en el CHANGELOG v1.2.0.
+ *
+ * -----------------------------------------------------------------------------
+ * v1.2.8 — EL PASO SE DEDUCE DE LOS DATOS
+ * -----------------------------------------------------------------------------
+ * SÍNTOMA
+ *   Maestras con `pendiente` en Firestore sin forma de aprobarlas ni
+ *   descartarlas (48 en producción, tras una "Restauración").
+ *
+ * CAUSA RAÍZ
+ *   `paso` era estado local y arrancaba siempre en 1; los botones Aprobar/
+ *   Descartar solo existen en el Paso 3, al que solo se llegaba desde
+ *   `generarPendientes()`. Restaurar una versión no cambiaba de paso, y al
+ *   recargar los pendientes quedaban inaccesibles.
+ *
+ * ALCANCE
+ *   (1) `conPendientes` sale de los datos; `pasoEfectivo` es 3 mientras sea
+ *   true. (2) `useEffect`: al montar o al pasar a true, Paso 3; al pasar a
+ *   false, Paso 1. (3) Sin "+ Aplicar otro indicador" ni "Restaurar" con
+ *   pendientes (aviso explicativo). (4) `pendBusy` evita el doble click en
+ *   Aprobar/Descartar. (5) Indicador de pasos clickeable solo en "3" con
+ *   pendientes. `logica-tarifario.js` rechaza lo mismo (`hayPendientes`).
+ *
+ * LIMITACIONES CONOCIDAS
+ *   No hay aprobación por fila (fuera de alcance).
+ *
+ * CÓMO SE VERIFICA
+ *   Ver la lista de pruebas manuales del CHANGELOG v1.2.8.
  * ========================================================================== */
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import Tarjeta from '../../ui/Tarjeta';
 import Boton from '../../ui/Boton';
 import Segmentado from '../../ui/Segmentado';
@@ -53,11 +80,17 @@ import { formatoMoneda, formatoPorcentaje } from '../../formatos';
 import { evaluarCatamp, aplicarFactor } from '../../calculo-tarifario';
 import {
   CATEGORIAS, aplicarIndicador, aprobarPendientes, descartarPendientes,
-  leerVersiones, restaurarVersion,
+  leerVersiones, restaurarVersion, hayPendientes,
 } from '../../logica-tarifario';
 
 export default function Actualizaciones({ S, rutas, maestras, usuario }) {
   const [paso, setPaso] = useState(1);
+  const [pendBusy, setPendBusy] = useState(false);
+
+  // (v1.2.8, 1) El estado real vive en los datos, no en `paso`.
+  const pendientes = useMemo(() => maestras.filter(m => m.pendiente), [maestras]);
+  const conPendientes = pendientes.length > 0 && hayPendientes(rutas);
+  const pasoEfectivo = conPendientes ? 3 : paso;
 
   const [indTipo, setIndTipo] = useState('CATAMP');
   const [indAlcance, setIndAlcance] = useState('all');
@@ -129,17 +162,28 @@ export default function Actualizaciones({ S, rutas, maestras, usuario }) {
     setIndBusy(false);
   }
 
-  const pendientes = useMemo(() => maestras.filter(m => m.pendiente), [maestras]);
+  // (v1.2.8, 2) Al montar y al pasar a true → Paso 3; al pasar a false → Paso 1.
+  const conPendientesPrevio = useRef(null);
+  useEffect(() => {
+    const previo = conPendientesPrevio.current;
+    conPendientesPrevio.current = conPendientes;
+    if (conPendientes && previo !== true) setPaso(3);
+    if (!conPendientes && previo === true) { setPaso(1); setIndMsg(null); }
+  }, [conPendientes]);
 
   const aprobarTodos = async () => {
+    setPendBusy(true);
     try {
       const n = await aprobarPendientes(rutas, usuario);
       alert(`${n} tarifa(s) actualizada(s).`);
     } catch (e) { alert(e.message || 'No se pudo aprobar.'); }
+    setPendBusy(false);
   };
   const descartarTodos = async () => {
     if (!window.confirm('¿Descartar todos los cambios pendientes?')) return;
+    setPendBusy(true);
     try { await descartarPendientes(rutas, usuario); } catch (e) { alert(e.message || 'No se pudo descartar.'); }
+    setPendBusy(false);
   };
 
   const restaurarVersionClick = async (v) => {
@@ -148,6 +192,7 @@ export default function Actualizaciones({ S, rutas, maestras, usuario }) {
     try {
       const { aplicadas, sinMapear } = await restaurarVersion({ version: v, rutas, usuario });
       alert(`${aplicadas} ruta(s) quedaron pendientes.${sinMapear.length ? ` ${sinMapear.length} sin mapear.` : ''}`);
+      setPaso(3);
     } catch (e) {
       alert(e.message || 'No se pudo restaurar la versión.');
     }
@@ -158,14 +203,18 @@ export default function Actualizaciones({ S, rutas, maestras, usuario }) {
     <div>
       <div style={S.pasos}>
         {['Indicador', 'Vista previa', 'Pendientes'].map((label, i) => (
-          <div key={label} style={S.pasoItem}>
-            <span style={S.pasoNumero(paso === i + 1, paso > i + 1)}>{paso > i + 1 ? '✓' : i + 1}</span>
-            <span style={S.pasoLabel(paso === i + 1)}>{label}</span>
+          <div
+            key={label}
+            style={{ ...S.pasoItem, cursor: i === 2 && conPendientes ? 'pointer' : 'default' }}
+            onClick={i === 2 && conPendientes ? () => setPaso(3) : undefined}
+          >
+            <span style={S.pasoNumero(pasoEfectivo === i + 1, pasoEfectivo > i + 1)}>{pasoEfectivo > i + 1 ? '✓' : i + 1}</span>
+            <span style={S.pasoLabel(pasoEfectivo === i + 1)}>{label}</span>
           </div>
         ))}
       </div>
 
-      {paso === 1 && (
+      {pasoEfectivo === 1 && (
         <Tarjeta style={S.card}>
           <div style={S.cardH}>Paso 1 — Indicador</div>
           <div style={{ marginBottom: espacio.md }}>
@@ -227,7 +276,7 @@ export default function Actualizaciones({ S, rutas, maestras, usuario }) {
         </Tarjeta>
       )}
 
-      {paso === 2 && (
+      {pasoEfectivo === 2 && (
         <Tarjeta style={S.card}>
           <div style={S.cardH}>Paso 2 — Vista previa ({vistaPrevia.length} ruta{vistaPrevia.length === 1 ? '' : 's'})</div>
           <div style={S.aviso('advertencia')}>Se guarda una foto de las tarifas vigentes en Versiones antes de aplicar el cambio.</div>
@@ -254,7 +303,7 @@ export default function Actualizaciones({ S, rutas, maestras, usuario }) {
         </Tarjeta>
       )}
 
-      {paso === 3 && (
+      {pasoEfectivo === 3 && (
         <Tarjeta style={S.card}>
           <div style={S.cardH}>Paso 3 — Pendientes de aprobación ({pendientes.length})</div>
           {pendientes.length === 0 ? (
@@ -279,13 +328,15 @@ export default function Actualizaciones({ S, rutas, maestras, usuario }) {
                 </table>
               </div>
               <div style={{ marginTop: espacio.md, display: 'flex', gap: espacio.sm }}>
-                <Boton onClick={aprobarTodos}>Aprobar todos</Boton>
-                <Boton variante="peligro" onClick={descartarTodos}>Descartar todos</Boton>
+                <Boton disabled={pendBusy} onClick={aprobarTodos}>Aprobar todos</Boton>
+                <Boton variante="peligro" disabled={pendBusy} onClick={descartarTodos}>Descartar todos</Boton>
               </div>
             </>
           )}
           <div style={{ marginTop: espacio.md }}>
-            <Boton variante="secundario" onClick={() => setPaso(1)}>+ Aplicar otro indicador</Boton>
+            {conPendientes
+              ? <div style={S.aviso('advertencia')}>Para aplicar un indicador o restaurar una versión, primero aprobá o descartá estos pendientes.</div>
+              : <Boton variante="secundario" onClick={() => setPaso(1)}>+ Aplicar otro indicador</Boton>}
           </div>
         </Tarjeta>
       )}
@@ -307,7 +358,7 @@ export default function Actualizaciones({ S, rutas, maestras, usuario }) {
                     <td style={S.td}>{v.origen}</td>
                     <td style={{ ...S.td, textAlign: 'right' }}>{v.nRutas}</td>
                     <td style={S.td}>{v.fechaTxt}</td>
-                    <td style={S.td}><Boton chico variante="secundario" disabled={versBusy} onClick={() => restaurarVersionClick(v)}>Restaurar</Boton></td>
+                    <td style={S.td}><Boton chico variante="secundario" disabled={versBusy || conPendientes} title={conPendientes ? 'Aprobá o descartá los pendientes antes de restaurar una versión.' : undefined} onClick={() => restaurarVersionClick(v)}>Restaurar</Boton></td>
                   </tr>
                 ))}
               </tbody>

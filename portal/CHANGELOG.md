@@ -1,6 +1,6 @@
 ### SEÑALIZACIÓN DE LA VERSIÓN ACTUAL - MANTENER ACTUALIZADO
 
-VERSION_ACTUAL: 1.2.7
+VERSION_ACTUAL: 1.2.8
 
 # Changelog — Portal Explora
 
@@ -17,6 +17,45 @@ Las versiones más nuevas van arriba.
 
 ---
 ## Sin publicar
+
+### v1.2.8 — Tarifario: pendientes sin forma de aprobarse
+
+**Síntoma.** En Tarifario → Actualizaciones (solo admin) había maestras con
+`pendiente` sin ninguna forma de aprobarlas ni descartarlas. En producción, 48,
+venidas de restaurar la versión "Foto previa a CATAMP (15/12/2026)".
+
+**Causa raíz.** `paso` era estado local y arrancaba siempre en 1; Aprobar/
+Descartar solo existen en el Paso 3, al que solo se llegaba desde
+`generarPendientes()`. Restaurar no cambiaba de paso, y al recargar o volver
+otro día los pendientes quedaban inaccesibles. Además `cargarPendientes()` pisa
+sin avisar el `pendiente` existente y `aplicarIndicador()` calculaba sobre
+`tarifa_vigente` con pendientes sin resolver.
+
+**Decisión de diseño (bloqueo).** Mientras exista al menos una maestra con
+`pendiente`, no se puede generar otra tanda, ni por indicador ni por
+restauración: primero se aprueba o se descarta. El paso se deduce de los datos
+(con pendientes, siempre Paso 3).
+
+**Archivos.**
+
+- `src/logica-tarifario.js`: `hayPendientes(rutas)`; `aplicarIndicador` y
+  `restaurarVersion` lo rechazan sin escribir nada.
+- `src/pages/nuevo-tarifario/Actualizaciones.js`: paso deducido de los datos,
+  "Restaurar" y "+ Aplicar otro indicador" bloqueados con pendientes,
+  `pendBusy` contra doble click, indicador de pasos clickeable solo en el 3.
+- `src/logica-tarifario.test.js`: tests de `hayPendientes` y del rechazo.
+- `NuevoTarifario.js` no cambia: el aviso lleva a la pestaña, que abre en el Paso 3.
+
+**Pruebas manuales.**
+
+1. Con los 48 pendientes de producción, Tarifario → Actualizaciones abre en el Paso 3 con los 48 y los botones Aprobar/Descartar.
+2. Click en el aviso "48 tarifas pendientes de aprobación" desde otra pestaña: cae en el Paso 3.
+3. Con pendientes, los "Restaurar" están deshabilitados y no se ve "+ Aplicar otro indicador".
+4. Aprobar todos: desaparece el aviso, vuelve al Paso 1 y el Registro vigente muestra las tarifas nuevas.
+5. Sin pendientes: Indicador → Vista previa → Volver no escribe nada.
+6. Sin pendientes: Generar pendientes → Paso 3; recargar → sigue en el Paso 3.
+7. Sin pendientes: Restaurar una versión → Paso 3 con las rutas restauradas.
+8. Descartar todos → vuelve al Paso 1 y las tarifas vigentes no cambian.
 
 ### v1.2.7 — Tarifario: el comercial genera, edita y desactiva sus rutas derivadas
 

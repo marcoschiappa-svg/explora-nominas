@@ -28,7 +28,7 @@
  * espacios. Ver el bloque de encabezado "RF-09b" de `logica-tarifario.js`.
  * ========================================================================== */
 
-import { getDocs } from 'firebase/firestore';
+import { getDocs, addDoc, writeBatch } from 'firebase/firestore';
 import { crear } from './shared/datos';
 import {
   TIPO_PARAMETRO,
@@ -41,6 +41,9 @@ import {
   armarCambioTarifa,
   calcularVariacion,
   rutasParametro,
+  hayPendientes,
+  aplicarIndicador,
+  restaurarVersion,
   rutasDerivadas,
   puedeEditarDerivada,
   puedeGenerarDerivada,
@@ -56,6 +59,8 @@ import {
 jest.mock('firebase/firestore', () => ({
   ...jest.requireActual('firebase/firestore'),
   getDocs: jest.fn(),
+  addDoc: jest.fn(),
+  writeBatch: jest.fn(),
 }));
 jest.mock('./shared/datos', () => ({
   ...jest.requireActual('./shared/datos'),
@@ -467,6 +472,38 @@ describe('rutasParametro / rutasDerivadas', () => {
   test('sin rutas devuelven listas vacías', () => {
     expect(rutasParametro(null)).toEqual([]);
     expect(rutasDerivadas(undefined)).toEqual([]);
+  });
+});
+
+describe('hayPendientes (v1.2.8)', () => {
+  const conPend = { ...RUTA_PARAMETRO, pendiente: { tarifa_nueva: 100 } };
+
+  test('lista vacía o undefined → false', () => {
+    expect(hayPendientes([])).toBe(false);
+    expect(hayPendientes(undefined)).toBe(false);
+  });
+  test('maestras con pendiente null → false', () => {
+    expect(hayPendientes([{ ...RUTA_PARAMETRO, pendiente: null }])).toBe(false);
+  });
+  test('una maestra con pendiente → true', () => {
+    expect(hayPendientes([RUTA_PARAMETRO, conPend])).toBe(true);
+  });
+  test('una derivada con pendiente (dato corrupto) → false', () => {
+    expect(hayPendientes([{ ...RUTA_REFERENCIA, pendiente: { tarifa_nueva: 1 } }])).toBe(false);
+  });
+  test('una maestra inactiva con pendiente → false', () => {
+    expect(hayPendientes([{ ...conPend, estado: 'inactivo' }])).toBe(false);
+  });
+
+  test('aplicarIndicador y restaurarVersion rechazan sin escribir nada', async () => {
+    addDoc.mockClear(); writeBatch.mockClear();
+    await expect(aplicarIndicador(
+      { tipo: 'CATAC', factor: 1.1, alcanceCategoria: 'all', just: 'x' }, [conPend], ADMIN,
+    )).rejects.toThrow(/pendientes de aprobación.*aplicar un indicador/);
+    await expect(restaurarVersion({ version: { id: 'v' }, rutas: [conPend], usuario: ADMIN }))
+      .rejects.toThrow(/pendientes de aprobación.*restaurar una versión/);
+    expect(addDoc).not.toHaveBeenCalled();
+    expect(writeBatch).not.toHaveBeenCalled();
   });
 });
 
